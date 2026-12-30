@@ -108,7 +108,7 @@ export class OpenPromoter {
       headers: {
         Authorization: `Bearer ${this.key}`,
         "Content-Type": "application/json",
-        "User-Agent": "openpromoter-node/0.1.0",
+        "User-Agent": "openpromoter-node/0.1.2",
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });

@@ -67,3 +67,23 @@ describe("sdk", () => {
     });
   });
 });
+
+it("removes a coupon code, with the Stripe choice in the query", async () => {
+  const calls: string[] = [];
+  const op = new OpenPromoter({
+    apiKey: "k",
+    baseUrl: "https://x.test",
+    fetch: (async (url: string, init: RequestInit) => {
+      calls.push(`${init.method} ${url}`);
+      return Response.json({ id: "prm_1", code: "SAVE20", deactivatedInStripe: true });
+    }) as unknown as typeof fetch,
+  });
+  await op.partners.couponCodes("prt_1");
+  await op.partners.removeCouponCode("prt_1", "prm_1");
+  await op.partners.removeCouponCode("prt_1", "prm_1", { deactivateInStripe: true });
+  expect(calls).toEqual([
+    "GET https://x.test/api/v1/partners/prt_1/coupon-codes",
+    "DELETE https://x.test/api/v1/partners/prt_1/coupon-codes/prm_1",
+    "DELETE https://x.test/api/v1/partners/prt_1/coupon-codes/prm_1?deactivateInStripe=true",
+  ]);
+});
