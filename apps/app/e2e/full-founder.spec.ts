@@ -307,6 +307,8 @@ test("partners: promo codes (validation, add, duplicate)", async () => {
   await page.getByLabel("Code", { exact: true }).fill("a!");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expectToast(page, /3-32 letters|invalid/i, "error");
+  // the form clears itself after each try; typing before that would be wiped
+  await expect(page.getByLabel("Code", { exact: true })).toHaveValue("");
   await page.getByLabel("Code", { exact: true }).fill(`ivy${S.id}`);
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expectToast(page, "Coupon code added");
@@ -316,6 +318,17 @@ test("partners: promo codes (validation, add, duplicate)", async () => {
   await page.getByLabel("Code", { exact: true }).fill(`IVY${S.id}`);
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expectToast(page, "That code is already used in this program", "error");
+  await expect(page.getByLabel("Code", { exact: true })).toHaveValue("");
+  // removing it frees the code
+  const code = `IVY${S.id.toUpperCase()}`;
+  await page.getByRole("button", { name: `Remove ${code}` }).click();
+  await page.getByRole("button", { name: "Remove code" }).click();
+  await expectToast(page, "Coupon code removed");
+  await expect(page.getByRole("button", { name: `Remove ${code}` })).toHaveCount(0);
+  await page.getByLabel("Code", { exact: true }).fill(code);
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("button", { name: `Remove ${code}` })).toBeVisible();
+  await expect(page.getByLabel("Code", { exact: true })).toHaveValue("");
   // the Stripe coupon path must fail cleanly without a Stripe key (no external call)
   await page.getByLabel("Code", { exact: true }).fill(`STRIPE${S.id}`);
   await page.getByLabel("Stripe coupon id").fill("coupon_e2e");

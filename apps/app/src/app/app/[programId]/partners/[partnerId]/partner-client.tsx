@@ -5,6 +5,7 @@ import {
   Card,
   CardBody,
   CardHeader,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogFooter,
@@ -29,6 +30,7 @@ import {
   anonymizePartnerAction,
   createLinkAction,
   createPromoAction,
+  removePromoAction,
   setPartnerStatusAction,
   updatePartnerAction,
 } from "../../actions";
@@ -275,6 +277,8 @@ export function PromoCard({
   codes: { id: string; code: string; synced: boolean }[];
 }) {
   const { pending, run } = useAction();
+  const [removing, setRemoving] = useState<(typeof codes)[number] | null>(null);
+  const [deactivate, setDeactivate] = useState(false);
   return (
     <Card>
       <CardHeader
@@ -290,7 +294,21 @@ export function PromoCard({
             <span className="flex items-center gap-2 font-mono text-[13px] text-fg">
               <Ticket className="size-4 text-muted" /> {c.code}
             </span>
-            <span className="text-xs text-subtle">{c.synced ? "Created in Stripe" : "Tracking only"}</span>
+            <span className="flex items-center gap-2 text-xs text-subtle">
+              {c.synced ? "Created in Stripe" : "Tracking only"}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="-my-1 -mr-2"
+                aria-label={`Remove ${c.code}`}
+                onClick={() => {
+                  setDeactivate(false);
+                  setRemoving(c);
+                }}
+              >
+                Remove
+              </Button>
+            </span>
           </div>
         ))}
         <form
@@ -326,6 +344,51 @@ export function PromoCard({
           />
         </form>
       </CardBody>
+      <Dialog open={!!removing} onOpenChange={(o) => !o && setRemoving(null)}>
+        <DialogContent
+          title={`Remove ${removing?.code ?? "code"}`}
+          description="New sales with this code will no longer be credited to this partner. Their existing customers and commissions stay."
+        >
+          {removing?.synced ? (
+            <label htmlFor="pc-deactivate" className="flex items-start gap-2 text-[13px] text-fg">
+              <Checkbox
+                id="pc-deactivate"
+                checked={deactivate}
+                onCheckedChange={(v) => setDeactivate(v === true)}
+              />
+              <span>
+                Also deactivate it in Stripe
+                <span className="block text-xs text-muted">
+                  Otherwise customers can still use the code at checkout.
+                </span>
+              </span>
+            </label>
+          ) : (
+            <p className="text-[13px] text-muted">
+              If this code gives a discount in your billing provider, it still works at checkout.
+            </p>
+          )}
+          <DialogFooter>
+            <Button variant="secondary" onClick={() => setRemoving(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              loading={pending}
+              onClick={() =>
+                removing &&
+                run(
+                  () => removePromoAction(programId, partnerId, removing.id, deactivate),
+                  "Coupon code removed",
+                  () => setRemoving(null),
+                )
+              }
+            >
+              Remove code
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

@@ -46,4 +46,4 @@ async function handle(req: Request, { params }: { params: Promise<{ path: string
   }
 }
 
-export { handle as GET, handle as PATCH, handle as POST };
+export { handle as DELETE, handle as GET, handle as PATCH, handle as POST };

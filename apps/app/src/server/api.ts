@@ -10,6 +10,7 @@ import {
   partnerGroup,
   payout,
   program,
+  promoCode,
   referral,
   workspace,
 } from "@openpromoter/db";
@@ -29,7 +30,7 @@ import { db } from "./db";
 import { signEmbedToken } from "./embed";
 import { ingest } from "./ingest";
 import { createManualCommission } from "./ledger";
-import { applyToProgram, createLink, setPartnerStatus } from "./partners";
+import { applyToProgram, createLink, removePromoCode, setPartnerStatus } from "./partners";
 import { createPayoutBatch } from "./payouts";
 import { limit } from "./ratelimit";
 import { recordClick, recordLead } from "./tracking";
@@ -165,7 +166,7 @@ const pub = {
 };
 
 export interface Route {
-  method: "GET" | "POST" | "PATCH";
+  method: "GET" | "POST" | "PATCH" | "DELETE";
   path: string;
   scope: ApiScope;
   summary: string;
@@ -360,6 +361,53 @@ export const ROUTES: Route[] = [
     handler: async (ctx, { params, body }) => {
       const p = await partnerFor(ctx, params.partnerId!);
       return createLink(p.programId, p.id, body);
+    },
+  },
+  {
+    method: "GET",
+    path: "/partners/{partnerId}/coupon-codes",
+    scope: "read",
+    tag: "Partners",
+    summary: "List a partner's coupon codes",
+    handler: async (ctx, { params }) => {
+      const p = await partnerFor(ctx, params.partnerId!);
+      const rows = await db()
+        .select()
+        .from(promoCode)
+        .where(eq(promoCode.partnerId, p.id))
+        .orderBy(asc(promoCode.createdAt), asc(promoCode.id));
+      return {
+        data: rows.map((c) => ({
+          id: c.id,
+          code: c.code,
+          stripePromotionCodeId: c.externalId,
+          createdAt: c.createdAt,
+        })),
+      };
+    },
+  },
+  {
+    method: "DELETE",
+    path: "/partners/{partnerId}/coupon-codes/{codeId}",
+    scope: "partners:write",
+    tag: "Partners",
+    summary:
+      "Remove a coupon code from a partner. New sales with it no longer credit them. Existing customers and commissions stay.",
+    query: z.object({
+      deactivateInStripe: z
+        .enum(["true", "false"])
+        .default("false")
+        .describe("Also deactivate the Stripe promotion code. Without it the code still works at checkout"),
+    }),
+    handler: async (ctx, { params, query }) => {
+      const p = await partnerFor(ctx, params.partnerId!);
+      return removePromoCode(
+        { id: p.programId, workspaceId: p.workspaceId },
+        p.id,
+        params.codeId!,
+        ctx.actor,
+        query.deactivateInStripe === "true",
+      );
     },
   },
   {

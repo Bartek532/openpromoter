@@ -1,7 +1,7 @@
 "use server";
 
-import { partner, partnerGroup, payout, savedView, user } from "@openpromoter/db";
-import { and, eq, ilike, inArray, or } from "drizzle-orm";
+import { partner, partnerGroup, payout, promoCode, savedView, user } from "@openpromoter/db";
+import { and, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
@@ -24,6 +24,7 @@ import {
   assertFounderVerified,
   createLink,
   createPromoCode,
+  removePromoCode,
   setPartnerStatus,
 } from "@/server/partners";
 import { approvePayouts, cancelPayout, createPayoutBatch, markPaid } from "@/server/payouts";
@@ -227,6 +228,12 @@ export async function createPromoAction(
       .from(partner)
       .where(and(eq(partner.id, partnerId), eq(partner.programId, programId)));
     if (!own) throw new Error("Partner not found");
+    // before Stripe: a code that can't be added here must not go live there
+    const [taken] = await db()
+      .select({ id: promoCode.id })
+      .from(promoCode)
+      .where(and(eq(promoCode.programId, programId), sql`lower(${promoCode.code}) = lower(${v.code})`));
+    if (taken) throw new Error("That code is already used in this program");
     let externalId: string | null = null;
     if (v.couponId) {
       const s = await stripeFor(ctx.program.workspaceId);
@@ -243,6 +250,19 @@ export async function createPromoAction(
     revalidatePath(`/app/${programId}/partners/${partnerId}`);
     return row;
   }, "Coupon code added");
+}
+
+export async function removePromoAction(
+  programId: string,
+  partnerId: string,
+  codeId: string,
+  deactivateInStripe: boolean,
+) {
+  return safe(async () => {
+    const ctx = await actionCtx(programId, "partners.write");
+    await removePromoCode(ctx.program, partnerId, codeId, ctx.actor, deactivateInStripe === true);
+    revalidatePath(`/app/${programId}/partners/${partnerId}`);
+  }, "Coupon code removed");
 }
 
 /* ------------------------------------------------------------------ commissions */

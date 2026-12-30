@@ -77,7 +77,7 @@ export interface Options {
   fetch?: typeof fetch;
 }
 
-type Query = Record<string, string | number | undefined>;
+type Query = Record<string, string | number | boolean | undefined>;
 
 export class OpenPromoter {
   private base: string;
@@ -92,7 +92,7 @@ export class OpenPromoter {
   }
 
   async request<T>(
-    method: "GET" | "POST" | "PATCH",
+    method: "GET" | "POST" | "PATCH" | "DELETE",
     path: string,
     body?: unknown,
     query?: Query,
@@ -161,6 +161,18 @@ export class OpenPromoter {
         "POST",
         `/partners/${e(partnerId)}/links`,
         input,
+      ),
+    couponCodes: (partnerId: string) =>
+      this.request<{
+        data: { id: string; code: string; stripePromotionCodeId: string | null; createdAt: string }[];
+      }>("GET", `/partners/${e(partnerId)}/coupon-codes`),
+    /** Frees the code. It still works at checkout unless deactivateInStripe is true. */
+    removeCouponCode: (partnerId: string, codeId: string, opts: { deactivateInStripe?: boolean } = {}) =>
+      this.request<{ id: string; code: string; deactivatedInStripe: boolean }>(
+        "DELETE",
+        `/partners/${e(partnerId)}/coupon-codes/${e(codeId)}`,
+        undefined,
+        opts,
       ),
   };
 

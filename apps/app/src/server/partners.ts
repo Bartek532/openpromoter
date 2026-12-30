@@ -25,6 +25,7 @@ import { followOverrides } from "./ledger";
 import { limit } from "./ratelimit";
 import { programUrl } from "./ref-link";
 import { siteVerified } from "./site-verify";
+import { stripeFor } from "./stripe-service";
 
 type Program = typeof program.$inferSelect;
 type Partner = typeof partner.$inferSelect;
@@ -461,6 +462,48 @@ export async function createPromoCode(
     .onConflictDoNothing()
     .returning();
   return row ?? null;
+}
+
+/**
+ * Frees the code: new sales with it no longer credit this partner. Customers and commissions they already have stay.
+ * The Stripe promotion code keeps working at checkout unless deactivateInStripe is set.
+ */
+export async function removePromoCode(
+  prog: Pick<Program, "id" | "workspaceId">,
+  partnerId: string,
+  codeId: string,
+  actor: Actor,
+  deactivateInStripe = false,
+) {
+  const mine = and(
+    eq(promoCode.id, codeId),
+    eq(promoCode.partnerId, partnerId),
+    eq(promoCode.programId, prog.id),
+  );
+  const [row] = await db().select().from(promoCode).where(mine);
+  if (!row) throw new Error("Coupon code not found");
+  const deactivate = deactivateInStripe && !!row.externalId;
+  // Stripe first: when it refuses, the code stays here and the owner can try again
+  if (deactivate) {
+    const s = await stripeFor(prog.workspaceId);
+    if (!s) throw new Error("Stripe isn't connected. Connect it first or keep the code active in Stripe.");
+    try {
+      await s.stripe.promotionCodes.update(row.externalId!, { active: false });
+    } catch (err) {
+      // already gone from Stripe is what the owner asked for
+      if ((err as { code?: string }).code !== "resource_missing")
+        throw new Error(`Stripe can't deactivate this code: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+  await db().delete(promoCode).where(mine);
+  await audit(
+    prog.workspaceId,
+    actor,
+    "coupon_code.remove",
+    { type: "partner", id: partnerId },
+    { code: row.code, externalId: row.externalId, deactivatedInStripe: deactivate },
+  );
+  return { id: row.id, code: row.code, deactivatedInStripe: deactivate };
 }
 
 export async function sendMessage(
