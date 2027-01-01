@@ -46,6 +46,7 @@ const schema = z.object({
   TURNSTILE_SITE_KEY: z.string().optional(),
   TURNSTILE_SECRET_KEY: z.string().optional(),
   RUN_WORKER: z.enum(["true", "false"]).default("true"),
+  CRON_SECRET: z.string().min(16).optional(),
   /** Connections per process (read in db.ts). */
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(500).optional(),
   /** postgres (default, shared by replicas) or memory (single instance). Read in ratelimit.ts. */
