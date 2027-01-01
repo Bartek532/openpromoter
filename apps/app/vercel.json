@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "pnpm --filter openpromoter build && pnpm --filter @openpromoter/db migrate && pnpm build",
+  "regions": ["cle1"],
+  "crons": [{ "path": "/api/cron", "schedule": "*/5 * * * *" }]
+}

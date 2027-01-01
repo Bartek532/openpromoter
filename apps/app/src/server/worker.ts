@@ -523,29 +523,35 @@ async function claim(key: string, every: number) {
   return rows.length > 0;
 }
 
+let registered = false;
+let busy = false;
+
+export async function runWorkerOnce() {
+  // one tick at a time per process: a slow tick must not stack up concurrent loops every 5s
+  if (busy) return;
+  busy = true;
+  try {
+    if (!registered) {
+      registerJobs();
+      registered = true;
+    }
+    for (const s of SCHEDULE)
+      if (await claim(s.key, s.every))
+        await s.run().catch((e) => console.error(`[schedule] ${s.key}: ${(e as Error).message}`));
+    while ((await runDueJobs(20)) > 0) {}
+  } catch (err) {
+    console.error(`[worker] ${(err as Error).message}`);
+  } finally {
+    busy = false;
+  }
+}
+
 let started = false;
 
 /** Starts the in-process worker loop (Postgres queue; no Redis). */
 export function startWorker() {
   if (started || env.RUN_WORKER === "false") return;
   started = true;
-  registerJobs();
-  let busy = false;
-  const tick = async () => {
-    // one tick at a time per process: a slow tick must not stack up concurrent loops every 5s
-    if (busy) return;
-    busy = true;
-    try {
-      for (const s of SCHEDULE)
-        if (await claim(s.key, s.every))
-          await s.run().catch((e) => console.error(`[schedule] ${s.key}: ${(e as Error).message}`));
-      while ((await runDueJobs(20)) > 0) {}
-    } catch (err) {
-      console.error(`[worker] ${(err as Error).message}`);
-    } finally {
-      busy = false;
-    }
-  };
-  setInterval(tick, 5_000).unref();
-  void tick();
+  setInterval(runWorkerOnce, 5_000).unref();
+  void runWorkerOnce();
 }
