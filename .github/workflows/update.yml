@@ -1,0 +1,124 @@
+name: Update from upstream
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update
+
+env:
+  UPSTREAM: openpromoter/openpromoter
+
+jobs:
+  check:
+    if: github.repository == 'Bartek532/openpromoter'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      base: ${{ steps.merge.outputs.base }}
+      release: ${{ steps.merge.outputs.release }}
+      tag: ${{ steps.merge.outputs.tag }}
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      APP_URL: http://localhost:3000
+      BETTER_AUTH_SECRET: ci-only-placeholder-ci-only-placeholder
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      ENCRYPTION_KEY: ci-only-placeholder-ci-only-placeholder
+      NEXT_TELEMETRY_DISABLED: 1
+      RUN_WORKER: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Merge the latest release
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(git rev-parse HEAD)
+          tag=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
+          git fetch --no-tags "https://github.com/$UPSTREAM.git" "refs/tags/$tag"
+          release=$(git rev-parse "FETCH_HEAD^{commit}")
+          if git merge-base --is-ancestor "$release" HEAD; then
+            echo "Already includes $tag" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git merge --no-ff -m "chore: update to OpenPromoter $tag" "$release"; then
+            echo "::error::$tag conflicts with this fork in: $(git diff --name-only --diff-filter=U | xargs)"
+            exit 1
+          fi
+          {
+            echo "base=$base"
+            echo "release=$release"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+      - id: run
+        if: steps.merge.outputs.release != '' || github.event_name == 'workflow_dispatch'
+        run: echo "checks=true" >> "$GITHUB_OUTPUT"
+      - if: steps.run.outputs.checks
+        uses: pnpm/action-setup@v4
+      - if: steps.run.outputs.checks
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - if: steps.run.outputs.checks
+        run: pnpm install --frozen-lockfile
+      - if: steps.run.outputs.checks
+        run: pnpm typecheck
+      - if: steps.run.outputs.checks
+        run: pnpm exec turbo run test --env-mode=loose
+      - name: Run the Vercel build command
+        if: steps.run.outputs.checks
+        working-directory: apps/app
+        run: bash -euo pipefail -c "$(jq -er .buildCommand vercel.json)"
+
+  deploy:
+    needs: check
+    if: needs.check.outputs.release != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      BASE: ${{ needs.check.outputs.base }}
+      RELEASE: ${{ needs.check.outputs.release }}
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.FORK_SYNC_TOKEN || github.token }}
+      - name: Push the checked merge to main
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$BASE" ]; then
+            echo "::error::main changed while the checks ran. Run this workflow again."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags "https://github.com/$UPSTREAM.git" "$RELEASE"
+          git merge --no-ff -m "chore: update to OpenPromoter $TAG" "$RELEASE"
+          if ! git push origin HEAD:main; then
+            echo "::error::Push failed. If $TAG changes .github/workflows, add a FORK_SYNC_TOKEN secret with repo and workflow access."
+            exit 1
+          fi
+          echo "Updated to $TAG" >> "$GITHUB_STEP_SUMMARY"
